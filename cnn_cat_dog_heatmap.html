@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CNN 画像認識 — 猫と犬の分類</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;500&family=JetBrains+Mono:wght@400;500&display=swap');
+
+:root {
+  --bg: #ffffff;
+  --surface: #f5f4f0;
+  --surface2: #eceae4;
+  --border: #d8d6ce;
+  --text: #1a1a18;
+  --text2: #555450;
+  --text3: #9a9890;
+  --accent: #9a7a3a;
+  --accent2: #2e8a6e;
+  --highlight: #c04020;
+  --cat: #7a50b8;
+  --dog: #b07030;
+  --font: 'Noto Sans JP', sans-serif;
+  --mono: 'JetBrains Mono', monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg); color: var(--text);
+  font-family: var(--font); min-height: 100vh;
+  padding: 28px 20px 48px;
+}
+.container { max-width: 1100px; margin: 0 auto; }
+header { margin-bottom: 20px; border-bottom: 1px solid var(--border); padding-bottom: 14px; }
+.tag { font-family: var(--mono); font-size: 11px; color: var(--accent); letter-spacing: 0.08em; margin-bottom: 5px; }
+h1 { font-size: 20px; font-weight: 300; letter-spacing: 0.04em; }
+
+/* Controls */
+.controls { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
+button.ctrl {
+  font-family: var(--font); font-size: 13px; padding: 8px 20px;
+  border-radius: 4px; border: 1px solid var(--border); cursor: pointer; transition: all 0.15s;
+}
+.btn-p { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.btn-p:hover { opacity: 0.85; }
+.btn-s { background: transparent; color: var(--text2); }
+.btn-s:hover { border-color: var(--text2); color: var(--text); }
+.btn-a { background: transparent; color: var(--accent2); border-color: var(--accent2); }
+.btn-a:hover { background: rgba(126,184,164,0.1); }
+.btn-a.running { background: rgba(126,184,164,0.15); }
+.step-info { font-family: var(--mono); font-size: 11px; color: var(--text3); margin-left: auto; }
+
+.step-detail {
+  background: var(--surface2); border: 1px solid var(--border); border-radius: 6px;
+  padding: 10px 16px; margin-bottom: 18px;
+  font-family: var(--mono); font-size: 11px; color: var(--text3);
+  min-height: 36px; line-height: 1.9;
+}
+
+/* Compare layout */
+.compare-wrap {
+  display: grid; grid-template-columns: 1fr 1fr;
+  gap: 14px; margin-bottom: 18px;
+}
+.side-panel { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.side-panel.cat { border-color: rgba(122,80,184,0.4); }
+.side-panel.dog { border-color: rgba(176,112,48,0.4); }
+.side-header {
+  padding: 9px 14px; font-size: 13px; font-weight: 500;
+  display: flex; align-items: center; gap: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.side-header.cat { background: rgba(122,80,184,0.08); color: var(--cat); border-color: rgba(122,80,184,0.2); }
+.side-header.dog { background: rgba(176,112,48,0.08); color: var(--dog); border-color: rgba(176,112,48,0.2); }
+.side-body { padding: 14px 12px; display: flex; flex-direction: column; gap: 14px; }
+
+.row-label { font-size: 9px; font-family: var(--mono); color: var(--text3); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 6px; }
+
+/* Face */
+.face-canvas {
+  width: 120px; height: 120px; border: 1px solid var(--border); border-radius: 5px;
+  background: var(--surface); position: relative; overflow: hidden; flex-shrink: 0;
+}
+.pixel-overlay {
+  position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+  display: grid; grid-template-columns: repeat(7,1fr); grid-template-rows: repeat(7,1fr); pointer-events: none;
+}
+.px-cell { border: 0.5px solid rgba(0,0,0,0.06); transition: background 0.2s; }
+.px-cell.hl { background: rgba(200,169,110,0.38); border-color: var(--accent); }
+
+/* Input row */
+.input-row { display: flex; gap: 10px; align-items: flex-start; }
+
+/* Pixel table */
+.pixel-table { display: grid; grid-template-columns: repeat(7,18px); border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+.pt-cell {
+  width: 18px; height: 18px; display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 5px; border: 0.5px solid rgba(0,0,0,0.06); transition: outline 0.1s;
+}
+.pt-cell.hl { outline: 1.5px solid var(--accent); outline-offset: -1.5px; z-index: 1; position: relative; }
+
+/* Kernel */
+.kernel-grid { display: inline-grid; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+.cell {
+  width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 11px; border: 0.5px solid var(--border); background: var(--surface2);
+}
+.cell.pos { color: var(--accent2); } .cell.neg { color: var(--highlight); } .cell.zero { color: var(--text3); }
+
+/* Feature map */
+.feat-grid { display: inline-grid; grid-template-columns: repeat(5,28px); border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+.feat-cell {
+  width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 6.5px; border: 0.5px solid rgba(0,0,0,0.08);
+  background: #f0eeea; transition: background 0.35s; position: relative;
+}
+.feat-cell .val-label { font-size: 6px; font-family: var(--mono); color: rgba(0,0,0,0.5); line-height: 1; pointer-events: none; }
+.feat-cell.active { outline: 2px solid #2e8a6e; outline-offset: -2px; z-index: 1; }
+.feat-cell.diff-hi { box-shadow: inset 0 0 0 2.5px #c04020; }
+.feat-cell.diff-lo { box-shadow: inset 0 0 0 2.5px #2e8a6e; }
+
+.heat-legend { display: flex; gap: 5px; align-items: center; font-size: 9px; color: var(--text3); font-family: var(--mono); margin-top: 6px; }
+.legend-sq { width: 11px; height: 11px; border-radius: 2px; }
+
+.diff-note { display: none; font-size: 9px; font-family: var(--mono); color: var(--text3); margin-top: 5px; gap: 10px; align-items: center; }
+.diff-note.show { display: flex; }
+.dn-sq { width: 11px; height: 11px; border-radius: 2px; flex-shrink: 0; }
+
+/* Result */
+.result-mini {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
+  transition: border-color 0.4s, background 0.4s;
+}
+.result-mini.cat { border-color: var(--cat); background: rgba(122,80,184,0.06); }
+.result-mini.dog { border-color: var(--dog); background: rgba(176,112,48,0.06); }
+.result-icon { font-size: 26px; line-height: 1; }
+.result-label { font-size: 13px; font-weight: 500; color: var(--text3); }
+.result-label.cat { color: var(--cat); } .result-label.dog { color: var(--dog); }
+.bar-track { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; margin-bottom: 3px; }
+.bar-fill { height: 100%; border-radius: 2px; width: 0; transition: width 0.7s ease; }
+.bar-fill.cat { background: var(--cat); } .bar-fill.dog { background: var(--dog); }
+.bar-row { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 9px; color: var(--text3); }
+
+/* Info */
+.info-panel {
+  background: var(--surface); border-left: 2px solid var(--accent);
+  padding: 14px 18px; border-radius: 0 6px 6px 0;
+  font-size: 13px; color: var(--text2); line-height: 1.9;
+}
+.hl { color: var(--accent); font-weight: 500; }
+.hl-g { color: var(--accent2); }
+.hl-c { color: var(--cat); }
+.hl-d { color: var(--dog); }
+</style>
+</head>
+<body>
+<div class="container">
+
+<header>
+  <div class="tag">G検定学習資料 — CNN 画像認識</div>
+  <h1>猫と犬の分類の仕組み — 左右比較</h1>
+</header>
+
+<div class="controls">
+  <button class="ctrl btn-p" id="btnNext" onclick="stepForward()">次のステップ →</button>
+  <button class="ctrl btn-s" onclick="resetAll()">リセット</button>
+  <button class="ctrl btn-a" id="btnAuto" onclick="toggleAuto()">自動再生</button>
+  <div class="step-info" id="stepInfo">ステップ 0 / 25</div>
+</div>
+
+<div class="step-detail" id="stepDetail">「次のステップ」または「自動再生」で演算を開始します</div>
+
+<div class="compare-wrap">
+
+  <!-- CAT -->
+  <div class="side-panel cat">
+    <div class="side-header cat">🐱 猫</div>
+    <div class="side-body">
+      <div>
+        <div class="row-label">入力画像（7×7）</div>
+        <div class="input-row">
+          <div class="face-canvas" id="faceCanvas-cat">
+            <svg id="faceSvg-cat" width="120" height="120" viewBox="0 0 140 140"></svg>
+            <div class="pixel-overlay" id="pixelOverlay-cat"></div>
+          </div>
+          <div>
+            <div style="font-size:8px;color:var(--text3);font-family:var(--mono);margin-bottom:4px;">輝度値</div>
+            <div class="pixel-table" id="ptable-cat"></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="row-label">カーネル（3×3）</div>
+        <div class="kernel-grid" style="grid-template-columns:repeat(3,28px)" id="kernelGrid-cat"></div>
+      </div>
+      <div>
+        <div class="row-label">特徴マップ（5×5）</div>
+        <div class="feat-grid" id="featGrid-cat"></div>
+        <div class="heat-legend">
+          <div class="legend-sq" style="background:#1a60b0"></div>負
+          <div class="legend-sq" style="background:#f0eeea;border:1px solid #d8d6ce"></div>0
+          <div class="legend-sq" style="background:#d4600a"></div>正
+        </div>
+        <div class="diff-note" id="diffNote-cat">
+          <div class="dn-sq" style="box-shadow:inset 0 0 0 2.5px #c04020"></div>猫の方が強い
+          <div class="dn-sq" style="box-shadow:inset 0 0 0 2.5px #2e8a6e"></div>犬の方が強い
+        </div>
+      </div>
+      <div>
+        <div class="row-label">分類結果</div>
+        <div class="result-mini" id="resultBox-cat">
+          <div class="result-icon" id="resultIcon-cat">？</div>
+          <div style="flex:1">
+            <div class="result-label" id="resultLabel-cat">判定中...</div>
+            <div id="barWrap-cat" style="display:none;width:110px;margin-top:4px">
+              <div class="bar-row"><span>🐱</span><span id="catVal-cat">0%</span></div>
+              <div class="bar-track"><div class="bar-fill cat" id="catBar-cat"></div></div>
+              <div class="bar-row"><span>🐶</span><span id="dogVal-cat">0%</span></div>
+              <div class="bar-track"><div class="bar-fill dog" id="dogBar-cat"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- DOG -->
+  <div class="side-panel dog">
+    <div class="side-header dog">🐶 犬</div>
+    <div class="side-body">
+      <div>
+        <div class="row-label">入力画像（7×7）</div>
+        <div class="input-row">
+          <div class="face-canvas" id="faceCanvas-dog">
+            <svg id="faceSvg-dog" width="120" height="120" viewBox="0 0 140 140"></svg>
+            <div class="pixel-overlay" id="pixelOverlay-dog"></div>
+          </div>
+          <div>
+            <div style="font-size:8px;color:var(--text3);font-family:var(--mono);margin-bottom:4px;">輝度値</div>
+            <div class="pixel-table" id="ptable-dog"></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="row-label">カーネル（3×3）</div>
+        <div class="kernel-grid" style="grid-template-columns:repeat(3,28px)" id="kernelGrid-dog"></div>
+      </div>
+      <div>
+        <div class="row-label">特徴マップ（5×5）</div>
+        <div class="feat-grid" id="featGrid-dog"></div>
+        <div class="heat-legend">
+          <div class="legend-sq" style="background:#1a60b0"></div>負
+          <div class="legend-sq" style="background:#f0eeea;border:1px solid #d8d6ce"></div>0
+          <div class="legend-sq" style="background:#d4600a"></div>正
+        </div>
+        <div class="diff-note" id="diffNote-dog">
+          <div class="dn-sq" style="box-shadow:inset 0 0 0 2.5px #c04020"></div>猫の方が強い
+          <div class="dn-sq" style="box-shadow:inset 0 0 0 2.5px #2e8a6e"></div>犬の方が強い
+        </div>
+      </div>
+      <div>
+        <div class="row-label">分類結果</div>
+        <div class="result-mini" id="resultBox-dog">
+          <div class="result-icon" id="resultIcon-dog">？</div>
+          <div style="flex:1">
+            <div class="result-label" id="resultLabel-dog">判定中...</div>
+            <div id="barWrap-dog" style="display:none;width:110px;margin-top:4px">
+              <div class="bar-row"><span>🐱</span><span id="catVal-dog">0%</span></div>
+              <div class="bar-track"><div class="bar-fill cat" id="catBar-dog"></div></div>
+              <div class="bar-row"><span>🐶</span><span id="dogVal-dog">0%</span></div>
+              <div class="bar-track"><div class="bar-fill dog" id="dogBar-dog"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /compare-wrap -->
+
+<div class="info-panel" id="infoPanel">
+  <span class="hl">カーネル</span> が画像全体をスライドし、耳の形・輪郭・鼻などの <span class="hl">エッジ情報</span> を抽出します。<br>
+  猫は <span class="hl-c">とがった耳・細い輪郭</span>、犬は <span class="hl-d">丸い耳・広い鼻</span> に反応する重みが学習で自動的に獲得されます。<br>
+  全ステップ完了後、特徴マップに <span class="hl">差分ハイライト</span>（赤枠＝猫が強い / 緑枠＝犬が強い）が表示されます。
+</div>
+
+</div>
+
+<script>
+const FACES = {
+  cat: [
+    [ 30, 200,  30,  30,  30, 200,  30],
+    [ 30, 185, 195,  30, 195, 185,  30],
+    [ 30,  40, 190, 155, 190,  40,  30],
+    [ 30, 155, 155,  40, 155, 155,  30],
+    [ 30,  40, 155,  60, 155,  40,  30],
+    [ 30,  30,  40,  30,  40,  30,  30],
+    [ 30,  30,  30,  30,  30,  30,  30],
+  ],
+  dog: [
+    [ 30, 175, 165,  30, 165, 175,  30],
+    [170, 190,  30,  30,  30, 190, 170],
+    [165, 200, 185, 150, 185, 200, 165],
+    [ 30,  40,  40, 200,  40,  40,  30],
+    [ 30,  40, 160,  80, 160,  40,  30],
+    [ 30,  30,  40,  30,  40,  30,  30],
+    [ 30,  30,  30,  30,  30,  30,  30],
+  ]
+};
+
+const FACE_SVG = {
+  cat: `
+    <rect width="140" height="140" fill="#f0eeea"/>
+    <ellipse cx="70" cy="85" rx="35" ry="38" fill="#c0a878"/>
+    <ellipse cx="70" cy="55" rx="32" ry="28" fill="#c0a878"/>
+    <polygon points="42,35 36,12 55,28" fill="#c0a878" stroke="#a07ed4" stroke-width="1.5"/>
+    <polygon points="98,35 104,12 85,28" fill="#c0a878" stroke="#a07ed4" stroke-width="1.5"/>
+    <polygon points="45,33 40,18 55,28" fill="#d8a0a8"/>
+    <polygon points="95,33 100,18 85,28" fill="#d8a0a8"/>
+    <ellipse cx="57" cy="52" rx="6" ry="7" fill="#2a2010"/>
+    <ellipse cx="83" cy="52" rx="6" ry="7" fill="#2a2010"/>
+    <ellipse cx="57" cy="52" rx="2" ry="5" fill="#9a7a3a"/>
+    <ellipse cx="83" cy="52" rx="2" ry="5" fill="#9a7a3a"/>
+    <polygon points="70,63 66,68 74,68" fill="#8a5060"/>
+    <line x1="38" y1="64" x2="62" y2="66" stroke="#888070" stroke-width="0.8"/>
+    <line x1="38" y1="68" x2="62" y2="68" stroke="#888070" stroke-width="0.8"/>
+    <line x1="102" y1="64" x2="78" y2="66" stroke="#888070" stroke-width="0.8"/>
+    <line x1="102" y1="68" x2="78" y2="68" stroke="#888070" stroke-width="0.8"/>
+    <path d="M66 68 Q70 73 74 68" stroke="#888070" stroke-width="1" fill="none"/>
+    <text x="70" y="132" text-anchor="middle" font-family="Noto Sans JP,sans-serif" font-size="11" fill="#7a50b8">猫</text>
+  `,
+  dog: `
+    <rect width="140" height="140" fill="#f0eeea"/>
+    <ellipse cx="70" cy="88" rx="38" ry="35" fill="#b89868"/>
+    <ellipse cx="70" cy="58" rx="34" ry="30" fill="#b89868"/>
+    <ellipse cx="38" cy="52" rx="14" ry="20" fill="#a08050" stroke="#d4a06e" stroke-width="1.5"/>
+    <ellipse cx="102" cy="52" rx="14" ry="20" fill="#a08050" stroke="#d4a06e" stroke-width="1.5"/>
+    <circle cx="57" cy="53" r="7" fill="#2a2010"/>
+    <circle cx="83" cy="53" r="7" fill="#2a2010"/>
+    <circle cx="57" cy="53" r="3" fill="#5a3010"/>
+    <circle cx="83" cy="53" r="3" fill="#5a3010"/>
+    <ellipse cx="70" cy="68" rx="10" ry="7" fill="#2a2010"/>
+    <ellipse cx="66" cy="66" rx="3" ry="2" fill="#3a3020"/>
+    <ellipse cx="74" cy="66" rx="3" ry="2" fill="#3a3020"/>
+    <path d="M60 74 Q70 82 80 74" stroke="#888070" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+    <ellipse cx="70" cy="80" rx="7" ry="5" fill="#c05060"/>
+    <text x="70" y="132" text-anchor="middle" font-family="Noto Sans JP,sans-serif" font-size="11" fill="#b07030">犬</text>
+  `
+};
+
+const KERNEL = [[1,0,-1],[1,0,-1],[1,0,-1]];
+let step = 0, timer = null;
+const TOTAL = 25;
+
+const catLabels = [
+  ['背景','耳の先端（左）','背景','背景','耳の先端（右）'],
+  ['背景','耳のエッジ（左）','耳のエッジ','背景','耳のエッジ（右）'],
+  ['背景','頭の輪郭','左目','頭頂','右目'],
+  ['背景','ひげ（左）','ひげ','鼻先端','ひげ（右）'],
+  ['背景','あご輪郭','口・あご','口の中心','口・あご'],
+];
+const dogLabels = [
+  ['背景','垂れ耳の上端（左）','耳の上','背景','耳の上'],
+  ['垂れ耳の外縁（左）','垂れ耳の内縁','背景','垂れ耳の内縁','垂れ耳の外縁（右）'],
+  ['耳の下端','垂れ耳の中心（左）','左目','頭頂','右目'],
+  ['背景','背景','鼻脇','広い鼻の中心','鼻脇'],
+  ['背景','口脇','口・舌','舌の中心','口・舌'],
+];
+
+function getOutput(m){
+  const img=FACES[m], out=[];
+  for(let r=0;r<5;r++){
+    out[r]=[];
+    for(let c=0;c<5;c++){
+      let s=0;
+      for(let kr=0;kr<3;kr++) for(let kc=0;kc<3;kc++) s+=img[r+kr][c+kc]*KERNEL[kr][kc];
+      out[r][c]=s;
+    }
+  }
+  return out;
+}
+
+function getMaxAbs(m){
+  const out=getOutput(m); let mx=1;
+  for(let r=0;r<5;r++) for(let c=0;c<5;c++) if(Math.abs(out[r][c])>mx) mx=Math.abs(out[r][c]);
+  return mx;
+}
+
+function setHeatColor(el, val, maxAbs){
+  const t=Math.min(Math.abs(val)/maxAbs,1);
+  if(val>0){
+    el.style.background=`rgb(${Math.round(240-t*60)},${Math.round(238-t*158)},${Math.round(234-t*224)})`;
+  } else if(val<0){
+    el.style.background=`rgb(${Math.round(240-t*214)},${Math.round(238-t*142)},${Math.round(234-t*58)})`;
+  } else {
+    el.style.background='#f0eeea';
+  }
+}
+
+function pixelBg(v){
+  const c=Math.round(240-v*160/255);
+  return `rgb(${c},${c},${c})`;
+}
+
+function buildFace(m){
+  document.getElementById(`faceSvg-${m}`).innerHTML=FACE_SVG[m];
+  const ov=document.getElementById(`pixelOverlay-${m}`);
+  ov.innerHTML='';
+  for(let i=0;i<49;i++){
+    const d=document.createElement('div');
+    d.className='px-cell';
+    d.id=`px-${m}-${Math.floor(i/7)}-${i%7}`;
+    ov.appendChild(d);
+  }
+}
+
+function buildPixelTable(m){
+  const g=document.getElementById(`ptable-${m}`);
+  g.innerHTML='';
+  FACES[m].forEach((row,ri)=>row.forEach((v,ci)=>{
+    const d=document.createElement('div');
+    d.className='pt-cell';
+    d.id=`pt-${m}-${ri}-${ci}`;
+    d.textContent=v;
+    d.style.background=pixelBg(v);
+    d.style.color=v>128?'rgba(0,0,0,0.5)':'rgba(255,255,255,0.65)';
+    g.appendChild(d);
+  }));
+}
+
+function buildKernel(m){
+  const g=document.getElementById(`kernelGrid-${m}`);
+  g.innerHTML='';
+  KERNEL.flat().forEach(v=>{
+    const d=document.createElement('div');
+    d.className='cell'+(v>0?' pos':v<0?' neg':' zero');
+    d.textContent=(v>0?'+':'')+v;
+    g.appendChild(d);
+  });
+}
+
+function buildFeatGrid(m){
+  const g=document.getElementById(`featGrid-${m}`);
+  g.innerHTML='';
+  for(let i=0;i<25;i++){
+    const d=document.createElement('div');
+    d.className='feat-cell';
+    d.id=`fc-${m}-${Math.floor(i/5)}-${i%5}`;
+    d.style.background='#f0eeea';
+    g.appendChild(d);
+  }
+}
+
+function clearHL(){
+  ['cat','dog'].forEach(m=>{
+    document.querySelectorAll(`#pixelOverlay-${m} .px-cell`).forEach(c=>c.classList.remove('hl'));
+    document.querySelectorAll(`#ptable-${m} .pt-cell`).forEach(c=>c.classList.remove('hl'));
+    document.querySelectorAll(`#featGrid-${m} .feat-cell`).forEach(c=>c.classList.remove('active'));
+  });
+}
+
+function stepForward(){
+  if(step>=TOTAL) return;
+  const row=Math.floor(step/5), col=step%5;
+  clearHL();
+
+  ['cat','dog'].forEach(m=>{
+    for(let kr=0;kr<3;kr++) for(let kc=0;kc<3;kc++){
+      const r2=row+kr, c2=col+kc;
+      const p=document.getElementById(`px-${m}-${r2}-${c2}`);
+      if(p) p.classList.add('hl');
+      const pt=document.getElementById(`pt-${m}-${r2}-${c2}`);
+      if(pt) pt.classList.add('hl');
+    }
+    const out=getOutput(m), mx=getMaxAbs(m);
+    const val=out[row][col];
+    const fc=document.getElementById(`fc-${m}-${row}-${col}`);
+    if(fc){
+      fc.innerHTML=`<span class="val-label">${val}</span>`;
+      fc.classList.add('active','done');
+      setHeatColor(fc, val, mx);
+    }
+  });
+
+  const cv=getOutput('cat')[row][col], dv=getOutput('dog')[row][col];
+  const cp=catLabels[row]?.[col]??'', dp=dogLabels[row]?.[col]??'';
+  document.getElementById('stepDetail').innerHTML=
+    `位置 (行${row+1}, 列${col+1}) &nbsp;│&nbsp; `+
+    `<span style="color:var(--cat)">🐱 猫: ${cv}（${cp}）</span> &nbsp;／&nbsp; `+
+    `<span style="color:var(--dog)">🐶 犬: ${dv}（${dp}）</span>`;
+
+  step++;
+  document.getElementById('stepInfo').textContent=`ステップ ${step} / ${TOTAL}`;
+  if(step>=TOTAL){ stopTimer(); showResult(); disableNext(); }
+}
+
+function showResult(){
+  // cat result
+  document.getElementById('resultBox-cat').className='result-mini cat';
+  document.getElementById('resultIcon-cat').textContent='🐱';
+  const lc=document.getElementById('resultLabel-cat');
+  lc.className='result-label cat'; lc.textContent='猫 91%';
+  document.getElementById('barWrap-cat').style.display='block';
+  setTimeout(()=>{
+    document.getElementById('catBar-cat').style.width='91%';
+    document.getElementById('dogBar-cat').style.width='9%';
+    document.getElementById('catVal-cat').textContent='91%';
+    document.getElementById('dogVal-cat').textContent='9%';
+  },100);
+  // dog result
+  document.getElementById('resultBox-dog').className='result-mini dog';
+  document.getElementById('resultIcon-dog').textContent='🐶';
+  const ld=document.getElementById('resultLabel-dog');
+  ld.className='result-label dog'; ld.textContent='犬 91%';
+  document.getElementById('barWrap-dog').style.display='block';
+  setTimeout(()=>{
+    document.getElementById('catBar-dog').style.width='9%';
+    document.getElementById('dogBar-dog').style.width='91%';
+    document.getElementById('catVal-dog').textContent='9%';
+    document.getElementById('dogVal-dog').textContent='91%';
+  },100);
+
+  // diff overlay
+  const co=getOutput('cat'), dgo=getOutput('dog');
+  document.getElementById('diffNote-cat').classList.add('show');
+  document.getElementById('diffNote-dog').classList.add('show');
+  for(let r=0;r<5;r++) for(let c=0;c<5;c++){
+    const diff=co[r][c]-dgo[r][c];
+    ['cat','dog'].forEach(m=>{
+      const fc=document.getElementById(`fc-${m}-${r}-${c}`);
+      if(!fc) return;
+      fc.classList.remove('diff-hi','diff-lo');
+      if(Math.abs(diff)>80) fc.classList.add(diff>0?'diff-hi':'diff-lo');
+    });
+  }
+
+  document.getElementById('infoPanel').innerHTML=
+    `全ステップ完了。`+
+    `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;box-shadow:inset 0 0 0 2.5px #c04020;vertical-align:middle;margin:0 3px"></span>`+
+    `<span class="hl">赤枠</span> は猫の反応が強い位置、`+
+    `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;box-shadow:inset 0 0 0 2.5px #2e8a6e;vertical-align:middle;margin:0 3px"></span>`+
+    `<span class="hl-g">緑枠</span> は犬の反応が強い位置です。<br>`+
+    `<span class="hl-c">とがった耳・縦のエッジ</span> で猫が、`+
+    `<span class="hl-d">垂れ耳の横広がり・広い鼻</span> で犬が、それぞれ強く反応しています。`;
+}
+
+function disableNext(){
+  const b=document.getElementById('btnNext');
+  b.disabled=true; b.style.opacity='0.4';
+}
+
+function resetAll(){
+  stopTimer(); step=0; clearHL();
+  ['cat','dog'].forEach(m=>{
+    buildFeatGrid(m);
+    document.getElementById(`resultBox-${m}`).className='result-mini';
+    document.getElementById(`resultIcon-${m}`).textContent='？';
+    const l=document.getElementById(`resultLabel-${m}`);
+    l.className='result-label'; l.textContent='判定中...';
+    document.getElementById(`barWrap-${m}`).style.display='none';
+    document.getElementById(`catBar-${m}`).style.width='0';
+    document.getElementById(`dogBar-${m}`).style.width='0';
+    document.getElementById(`diffNote-${m}`).classList.remove('show');
+  });
+  document.getElementById('stepInfo').textContent='ステップ 0 / 25';
+  document.getElementById('stepDetail').textContent='「次のステップ」または「自動再生」で演算を開始します';
+  const b=document.getElementById('btnNext');
+  b.disabled=false; b.style.opacity='1';
+  document.getElementById('infoPanel').innerHTML=
+    `<span class="hl">カーネル</span> が画像全体をスライドし、耳の形・輪郭・鼻などの <span class="hl">エッジ情報</span> を抽出します。<br>`+
+    `猫は <span class="hl-c">とがった耳・細い輪郭</span>、犬は <span class="hl-d">丸い耳・広い鼻</span> に反応する重みが学習で自動的に獲得されます。<br>`+
+    `全ステップ完了後、特徴マップに <span class="hl">差分ハイライト</span>（赤枠＝猫が強い / 緑枠＝犬が強い）が表示されます。`;
+}
+
+function toggleAuto(){
+  if(timer){ stopTimer(); return; }
+  const b=document.getElementById('btnAuto');
+  b.textContent='停止'; b.classList.add('running');
+  timer=setInterval(()=>{ if(step>=TOTAL){ stopTimer(); return; } stepForward(); },480);
+}
+
+function stopTimer(){
+  if(timer){ clearInterval(timer); timer=null; }
+  const b=document.getElementById('btnAuto');
+  b.textContent='自動再生'; b.classList.remove('running');
+}
+
+// init
+['cat','dog'].forEach(m=>{ buildFace(m); buildPixelTable(m); buildKernel(m); buildFeatGrid(m); });
+</script>
+</body>
+</html>
